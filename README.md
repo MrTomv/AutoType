@@ -9,7 +9,7 @@
 [![Platform](https://img.shields.io/badge/platform-Windows-blue.svg)](#)
 [![Python](https://img.shields.io/badge/python-3.10%2B-blue.svg)](#)
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
-[![Release](https://img.shields.io/badge/release-v1.0.0-orange.svg)](#)
+[![Release](https://img.shields.io/badge/release-v1.1.0-orange.svg)](#)
 
 </div>
 
@@ -17,7 +17,10 @@
 
 ## 这是什么
 
-AutoType 是一个**单文件 Windows 桌面小工具**：你把要发送的文本贴到主界面，点开始，它会在倒计时后通过 Windows `SendInput` 模拟键盘信号，按原格式（换行 / Tab / 中文 / 英文）逐字符把文本"打"到当前焦点窗口里。
+AutoType 是一个**单文件 Windows 桌面小工具**，把文本通过 Windows `SendInput` 模拟为键盘信号，按原格式（换行 / Tab / 中文 / 英文）逐字符"打"到其它窗口里。提供两种工作模式：
+
+- **经典模式**：手动粘贴文本 → 点开始 → 倒计时 → 切到目标窗口 → 自动输出
+- **监听剪贴板模式**：预先选定目标窗口 → 监听剪贴板 → 在目标窗口里按热键（默认 `Ctrl+V`）触发输出，全程不用切回 AutoType 主界面，**操作"无痕"**
 
 **典型场景：**
 
@@ -34,7 +37,10 @@ AutoType 是一个**单文件 Windows 桌面小工具**：你把要发送的文�
 - **支持中文 / Unicode**：UTF-16 编码逐字符发送，含 BMP 外字符（emoji 等）自动拆代理对
 - **保留文本格式**：换行 → 回车键，Tab → Tab 键，可选 `Shift+Enter`（Teams / 钉钉 聊天框）
 - **可调输出速度**：每字符间隔 0–2000 ms 可调
-- **启动倒计时**：点开始后留时间切到目标窗口（默认 3 秒）
+- **两种触发方式**：
+  - 经典模式：倒计时（默认 3 秒）后开始输出
+  - 监听模式：在目标窗口里按热键触发，预设 `Ctrl+V` / `Ctrl+Shift+V` / `Ctrl+Alt+V` / `F8` / `F9` / `F12` 任选
+- **作用域精确**：监听模式的热键**仅在选定的目标窗口为前台时**才拦截，其它任何窗口的 `Ctrl+V` 完全不受影响
 - **随时中止**：按 `ESC` 或点「停止」立即中断
 - **零运行时依赖**：纯 Python 标准库 (tkinter + ctypes)，打包后约 11 MB 单 exe
 - **首次启动有图文使用说明**，勾"下次不再显示"即可隐藏，菜单栏「帮助」可随时调回
@@ -61,7 +67,9 @@ python autotype.py
 
 ## 使用步骤
 
-1. 在主界面文本框输入或粘贴要发送的内容（支持中文、换行、Tab）
+### 经典模式
+
+1. 在「经典模式」标签页文本框输入或粘贴要发送的内容（支持中文、换行、Tab）
 2. 调整 **字符间隔** 和 **启动倒计时**
 3. 选择 **行尾** 模式：
    - `VK_RETURN`：普通回车（绝大多数场景）
@@ -71,6 +79,18 @@ python autotype.py
 5. 在倒计时内点击目标窗口里要输入的位置（远程桌面里的输入框等）
 6. 程序按文本格式逐字符模拟键盘输入
 7. 中途按 `ESC` 或点「停止」可立即中断
+
+### 监听剪贴板模式（推荐用于反复输出）
+
+1. 切到「监听剪贴板」标签页，点 **「选择窗口…」** → 列表里选定要输入的目标窗口 A
+2. 选定后点 **「开始监听」**（首次会有一次性的杀软提示）
+3. 在任意 B 窗口里 `Ctrl+C` 复制内容 → AutoType 的预览区会自动更新（静默，不抢焦点）
+4. 切回 A 窗口，按触发热键（默认 `Ctrl+V`）→ AutoType 立即模拟键盘输出
+5. 想换内容：重复第 3、4 步即可，**不用回 AutoType 主窗口**
+6. 输出中按 `ESC` 或点「中止当前输出」可立即停止
+7. 点 **「停止监听」** 结束本次会话；目标窗口被关闭也会自动停止
+
+> **作用域**：监听模式的热键拦截**只在目标窗口为前台时生效**。在其它任意窗口里 `Ctrl+V` 都是系统原生粘贴，不受影响。
 
 ---
 
@@ -82,7 +102,8 @@ python autotype.py
 | **向日葵 / TeamViewer / Parsec** | 一般可用，建议字符间隔 ≥ 30 ms |
 | **远程端开着中文输入法（IME）** | **先切到英文模式**，否则字母会被 IME 拦截成拼音 |
 | **管理员权限窗口** | 如果目标是管理员权限的程序，AutoType 也需以**管理员身份运行**才能注入键盘事件（UIPI 限制） |
-| **杀软误报** | PyInstaller onefile 偶被国产杀软误判，加白名单即可，或用 Nuitka 重打 |
+| **监听模式 + 杀软** | 监听模式需要 `WH_KEYBOARD_LL` 低级键盘钩子，部分杀软（360、火绒、卡巴）可能误报"键盘记录"。本程序开源可审计，加白名单即可；如完全不想用钩子，继续用经典模式 |
+| **杀软误报（一般）** | PyInstaller onefile 偶被国产杀软误判，加白名单即可，或用 Nuitka 重打 |
 
 ---
 
@@ -134,12 +155,27 @@ AutoType/
 
 ## 工作原理（简述）
 
+### 文本输出
+
 核心是 Windows `user32.dll` 的 `SendInput` API：
 
 - **普通字符**：用 `KEYEVENTF_UNICODE` 模式，直接把 UTF-16 code unit 作为虚拟扫描码注入。远程桌面客户端把这类事件原样转发给远端会话，远端任意焦点输入框收到等价的 `WM_CHAR`。
 - **回车 / Tab**：用 `VK_RETURN` / `VK_TAB` 虚拟键码（不走 Unicode 通道），保证表单 / 终端识别为"结构性按键"。
 - **代理对**：BMP 外字符（如 emoji）按 UTF-16 surrogate pair 发两次 Unicode 事件。
 - **紧急中止**：worker 线程切片轮询 `GetAsyncKeyState(VK_ESCAPE)`，避免长延迟期间无法停止。
+
+### 监听模式
+
+- **窗口枚举**：`EnumWindows` 列出所有可见 + 标题非空的顶层窗口，并通过 `GetWindowThreadProcessId` 过滤掉本进程自己的窗口。
+- **剪贴板监听**：tkinter 主循环里 300 ms 轮询 `clipboard_get()`，内容变化时静默刷新预览（不抢焦点）。
+- **热键拦截**：仅在开启监听时安装 `WH_KEYBOARD_LL` 低级键盘钩子。钩子收到按键后：
+  1. 先看 `flags & LLKHF_INJECTED`，跳过我们自己 `SendInput` 注入的事件，避免回环
+  2. 比对 vkCode + `GetAsyncKeyState` 检查修饰键是否匹配配置（如 `Ctrl+V` 命中但 `Ctrl+Shift+V` 不命中）
+  3. 比对 `GetForegroundWindow() == target_hwnd`，只在目标窗口前台时才拦截
+  4. 命中后返回 1 抑制原按键，并在 worker 线程里跑 `type_text`
+- **修饰键释放**：触发后 50 ms 内，主动 `send_vk_up(Ctrl/Shift/Alt)` 把用户仍按住的修饰键"撕掉"，避免我们打的字被解释成快捷键（比如 Ctrl+A）
+- **存活检查**：1 秒一次 `IsWindow(target_hwnd)`，目标窗口关掉就自动停监听
+- **重入保护**：用 `threading.Lock` 保证同一时刻只有一个输出任务在跑
 
 ---
 
