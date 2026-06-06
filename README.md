@@ -9,7 +9,7 @@
 [![Platform](https://img.shields.io/badge/platform-Windows-blue.svg)](#)
 [![Python](https://img.shields.io/badge/python-3.10%2B-blue.svg)](#)
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
-[![Release](https://img.shields.io/badge/release-v1.1.0-orange.svg)](#)
+[![Release](https://img.shields.io/badge/release-v1.1.1-orange.svg)](#)
 
 </div>
 

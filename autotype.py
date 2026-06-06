@@ -28,7 +28,7 @@ from tkinter import ttk, scrolledtext, messagebox
 from tkinter import font as tkfont
 
 
-__version__ = "1.1.0"
+__version__ = "1.1.1"
 GITHUB_URL = "https://github.com/MrTomv/AutoType"
 
 
@@ -147,6 +147,8 @@ user32.SendInput.argtypes = (wintypes.UINT, ctypes.POINTER(INPUT), ctypes.c_int)
 user32.SendInput.restype = wintypes.UINT
 user32.GetAsyncKeyState.argtypes = (ctypes.c_int,)
 user32.GetAsyncKeyState.restype = ctypes.c_short
+user32.VkKeyScanW.argtypes = (wintypes.WCHAR,)
+user32.VkKeyScanW.restype = ctypes.c_short
 user32.GetForegroundWindow.argtypes = ()
 user32.GetForegroundWindow.restype = wintypes.HWND
 user32.IsWindow.argtypes = (wintypes.HWND,)
@@ -187,17 +189,84 @@ kernel32.GetCurrentProcessId.restype = wintypes.DWORD
 
 # ========== 低层发送 ==========
 
+def _make_kbd_input(vk: int, scan: int, flags: int) -> INPUT:
+    e = INPUT(type=INPUT_KEYBOARD)
+    e.ki = KEYBDINPUT(vk, scan, flags, 0, 0)
+    return e
+
+
+def _send_inputs(*events: INPUT) -> None:
+    n = len(events)
+    if n == 0:
+        return
+    arr = (INPUT * n)(*events)
+    user32.SendInput(n, arr, ctypes.sizeof(INPUT))
+
+
 def _send_unicode_word(code_unit: int) -> None:
-    down = INPUT(type=INPUT_KEYBOARD)
-    down.ki = KEYBDINPUT(0, code_unit, KEYEVENTF_UNICODE, 0, 0)
-    up = INPUT(type=INPUT_KEYBOARD)
-    up.ki = KEYBDINPUT(0, code_unit, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP, 0, 0)
-    arr = (INPUT * 2)(down, up)
-    user32.SendInput(2, arr, ctypes.sizeof(INPUT))
+    """KEYEVENTF_UNICODE 路径：发一个 UTF-16 code unit。"""
+    _send_inputs(
+        _make_kbd_input(0, code_unit, KEYEVENTF_UNICODE),
+        _make_kbd_input(0, code_unit, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP),
+    )
+
+
+def _send_ascii_via_vk(ch: str) -> bool:
+    """对可打印 ASCII（不含字母）用 VkKeyScan + 修饰键发送"真"按键事件。
+
+    背景：KEYEVENTF_UNICODE 走 VK_PACKET (0xE7) 通道，少数远程桌面 / IME /
+    安全沙箱只识别键盘上"有专门键位"的真按键事件，会吞掉个别字符。最常见
+    受害者是 C++ `->` 里的 `-`（其码点 0x2D 正好等于 VK_INSERT）。
+
+    走 VK + 修饰键能复现一次真实按键，几乎所有输入层都识别。
+    字母（A-Z, a-z）不走这条路径以避免 Caps Lock 锁定时反转大小写。
+
+    成功返回 True；当前键盘布局无对应映射时返回 False，调用方回退 Unicode。
+    """
+    result = user32.VkKeyScanW(ch) & 0xFFFF  # 转无符号比较
+    if result == 0xFFFF:
+        return False
+    vk = result & 0xFF
+    shift_state = (result >> 8) & 0xFF
+    need_shift = bool(shift_state & 1)
+    need_ctrl = bool(shift_state & 2)
+    need_alt = bool(shift_state & 4)
+
+    seq: list[INPUT] = []
+    if need_shift:
+        seq.append(_make_kbd_input(VK_SHIFT, 0, 0))
+    if need_ctrl:
+        seq.append(_make_kbd_input(VK_CONTROL, 0, 0))
+    if need_alt:
+        seq.append(_make_kbd_input(VK_MENU, 0, 0))
+    seq.append(_make_kbd_input(vk, 0, 0))
+    seq.append(_make_kbd_input(vk, 0, KEYEVENTF_KEYUP))
+    # 修饰键按相反顺序释放
+    if need_alt:
+        seq.append(_make_kbd_input(VK_MENU, 0, KEYEVENTF_KEYUP))
+    if need_ctrl:
+        seq.append(_make_kbd_input(VK_CONTROL, 0, KEYEVENTF_KEYUP))
+    if need_shift:
+        seq.append(_make_kbd_input(VK_SHIFT, 0, KEYEVENTF_KEYUP))
+    _send_inputs(*seq)
+    return True
 
 
 def send_char(ch: str) -> None:
+    """发送任意 Unicode 字符。
+
+    分流策略：
+      · 字母（A-Z, a-z）→ Unicode 通道（避免 Caps Lock 反转）
+      · 数字 / 符号 / 空格 等可打印 ASCII → 优先 VK + 修饰键（兼容性最好）
+      · 非 ASCII / 映射失败 → Unicode 通道（含 BMP 外字符的代理对）
+    """
     cp = ord(ch)
+    is_letter = (0x41 <= cp <= 0x5A) or (0x61 <= cp <= 0x7A)
+
+    if 0x20 <= cp <= 0x7E and not is_letter:
+        if _send_ascii_via_vk(ch):
+            return
+
     if cp > 0xFFFF:
         cp -= 0x10000
         _send_unicode_word(0xD800 | (cp >> 10))
@@ -207,29 +276,25 @@ def send_char(ch: str) -> None:
 
 
 def send_vk(vk: int) -> None:
-    down = INPUT(type=INPUT_KEYBOARD)
-    down.ki = KEYBDINPUT(vk, 0, 0, 0, 0)
-    up = INPUT(type=INPUT_KEYBOARD)
-    up.ki = KEYBDINPUT(vk, 0, KEYEVENTF_KEYUP, 0, 0)
-    arr = (INPUT * 2)(down, up)
-    user32.SendInput(2, arr, ctypes.sizeof(INPUT))
+    """发送虚拟键（Enter / Tab 等结构性按键）。"""
+    _send_inputs(
+        _make_kbd_input(vk, 0, 0),
+        _make_kbd_input(vk, 0, KEYEVENTF_KEYUP),
+    )
 
 
 def send_vk_up(vk: int) -> None:
     """单独发一次 key-up；监听模式触发后用于"释放"用户仍按着的修饰键。"""
-    up = INPUT(type=INPUT_KEYBOARD)
-    up.ki = KEYBDINPUT(vk, 0, KEYEVENTF_KEYUP, 0, 0)
-    user32.SendInput(1, (INPUT * 1)(up), ctypes.sizeof(INPUT))
+    _send_inputs(_make_kbd_input(vk, 0, KEYEVENTF_KEYUP))
 
 
 def send_shift_enter() -> None:
-    down_shift = INPUT(type=INPUT_KEYBOARD)
-    down_shift.ki = KEYBDINPUT(VK_SHIFT, 0, 0, 0, 0)
-    up_shift = INPUT(type=INPUT_KEYBOARD)
-    up_shift.ki = KEYBDINPUT(VK_SHIFT, 0, KEYEVENTF_KEYUP, 0, 0)
-    user32.SendInput(1, (INPUT * 1)(down_shift), ctypes.sizeof(INPUT))
-    send_vk(VK_RETURN)
-    user32.SendInput(1, (INPUT * 1)(up_shift), ctypes.sizeof(INPUT))
+    _send_inputs(
+        _make_kbd_input(VK_SHIFT, 0, 0),
+        _make_kbd_input(VK_RETURN, 0, 0),
+        _make_kbd_input(VK_RETURN, 0, KEYEVENTF_KEYUP),
+        _make_kbd_input(VK_SHIFT, 0, KEYEVENTF_KEYUP),
+    )
 
 
 def esc_pressed() -> bool:
