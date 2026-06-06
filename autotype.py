@@ -334,13 +334,18 @@ class AutoTypeApp:
                     self._set_status(f"输出中… {sent}/{total}（按 ESC 中止）")
 
                 if delay > 0:
-                    # 把 sleep 切片，方便快速响应停止
+                    # 把 sleep 切片，方便快速响应停止；
+                    # 注意要在 sleep 前重算 remaining 并 clamp 非负，
+                    # 否则在循环 check 与 sleep 调用之间时间漂移可能传入负值。
                     end = time.monotonic() + delay
-                    while time.monotonic() < end:
+                    while True:
                         if self._stop_flag.is_set() or esc_pressed():
                             self._finish(f"已中止。已发送 {sent}/{total} 字符。")
                             return
-                        time.sleep(min(0.01, end - time.monotonic()))
+                        remaining = end - time.monotonic()
+                        if remaining <= 0:
+                            break
+                        time.sleep(min(0.01, remaining))
 
             self._finish(f"完成。共发送 {total} 字符。")
         except Exception as e:  # 兜底，避免线程静默崩溃
