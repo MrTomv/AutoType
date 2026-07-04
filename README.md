@@ -9,7 +9,7 @@
 [![Platform](https://img.shields.io/badge/platform-Windows-blue.svg)](#)
 [![Python](https://img.shields.io/badge/python-3.10%2B-blue.svg)](#)
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
-[![Release](https://img.shields.io/badge/release-v1.1.1-orange.svg)](#)
+[![Release](https://img.shields.io/badge/release-v1.2.0-orange.svg)](#)
 
 </div>
 
@@ -91,6 +91,27 @@ python autotype.py
 7. 点 **「停止监听」** 结束本次会话；目标窗口被关闭也会自动停止
 
 > **作用域**：监听模式的热键拦截**只在目标窗口为前台时生效**。在其它任意窗口里 `Ctrl+V` 都是系统原生粘贴，不受影响。
+
+---
+
+## 往 VS / IDE 里输代码：代码模式
+
+逐键往 Visual Studio 等 IDE 里输入代码时，编辑器的"智能"功能会破坏格式：
+
+| IDE 智能功能 | 破坏 |
+|---|---|
+| **自动缩进**（按 Enter 后按上一行缩进） | 源文本自带的空格 + 编辑器加的缩进 = **缩进翻倍**，代码变阶梯状 |
+| **IntelliSense 补全**（弹窗时按 Enter 会提交补全项） | 换行变成"提交建议" → 多出/替换成**错误标识符** |
+| **自动补全括号 / 引号**（`{` 自动补 `}`） | 多出重复的 `}` `)` → **语法错误** |
+
+两个标签页都有 **「代码模式」** 勾选框。勾上后，每次换行会：
+
+1. **先发 `Esc`** —— 关掉 IntelliSense 弹窗，让 Enter 老实换行、不被吞去提交补全。
+2. **换行后 `Home`,`Home` + `Shift+End`** —— 把光标拉回行首并选中编辑器自动加的缩进，随后源文本自己的字符会覆盖这段选区，**用你文本自己的缩进**，消除翻倍。
+
+> **括号 / 引号自动补全** AutoType 不做盲删（会误伤字符串里的括号）。要 100% 保真，请在 VS 里一次性关掉：
+> `工具 → 选项 → 文本编辑器 → C/C++ → 常规 →`（或对应语言）取消勾选 **"自动插入右括号 / 引号"**（Automatically complete ... / Auto-insert closing braces）。
+> 关掉后配合「代码模式」即可完美还原代码。
 
 ---
 

@@ -28,7 +28,7 @@ from tkinter import ttk, scrolledtext, messagebox
 from tkinter import font as tkfont
 
 
-__version__ = "1.1.1"
+__version__ = "1.2.0"
 GITHUB_URL = "https://github.com/MrTomv/AutoType"
 
 
@@ -73,6 +73,9 @@ VK_ESCAPE = 0x1B
 VK_SHIFT = 0x10
 VK_CONTROL = 0x11
 VK_MENU = 0x12  # Alt
+VK_HOME = 0x24
+VK_END = 0x23
+VK_DELETE = 0x2E
 
 WH_KEYBOARD_LL = 13
 WM_KEYDOWN = 0x0100
@@ -288,6 +291,16 @@ def send_vk_up(vk: int) -> None:
     _send_inputs(_make_kbd_input(vk, 0, KEYEVENTF_KEYUP))
 
 
+def send_vk_combo(mod_vk: int, key_vk: int) -> None:
+    """发送"修饰键 + 主键"组合（如 Shift+End），按下顺序相反释放。"""
+    _send_inputs(
+        _make_kbd_input(mod_vk, 0, 0),
+        _make_kbd_input(key_vk, 0, 0),
+        _make_kbd_input(key_vk, 0, KEYEVENTF_KEYUP),
+        _make_kbd_input(mod_vk, 0, KEYEVENTF_KEYUP),
+    )
+
+
 def send_shift_enter() -> None:
     _send_inputs(
         _make_kbd_input(VK_SHIFT, 0, 0),
@@ -342,11 +355,19 @@ def type_text(
     enter_mode: str,
     stop_event: threading.Event,
     on_progress=None,
+    code_mode: bool = False,
 ) -> tuple[int, str]:
-    """阻塞执行：把 content 按字符模拟键盘信号打出。返回 (已发送字符数, 状态文本)。"""
+    """阻塞执行：把 content 按字符模拟键盘信号打出。返回 (已发送字符数, 状态文本)。
+
+    code_mode（面向 VS / IDE）：换行时额外做两件事对抗编辑器的"智能"：
+      · 换行前发 Esc → 关掉 IntelliSense 弹窗，避免 Enter 被吞去提交补全项。
+      · 换行后 Home,Home + Shift+End 选中编辑器自动加的缩进，
+        随后源文本自己的字符会覆盖掉这段选区 → 消除缩进翻倍（阶梯代码）。
+    """
     total = len(content)
     delay = interval_ms / 1000.0
     sent = 0
+    sends_newline = enter_mode in ("VK_RETURN", "Shift+Enter")
     try:
         for ch in content:
             if stop_event.is_set() or esc_pressed():
@@ -354,11 +375,18 @@ def type_text(
             if ch == "\r":
                 continue
             if ch == "\n":
+                if code_mode and sends_newline:
+                    send_vk(VK_ESCAPE)  # 关闭 IntelliSense，避免 Enter 被吞去补全
                 if enter_mode == "VK_RETURN":
                     send_vk(VK_RETURN)
                 elif enter_mode == "Shift+Enter":
                     send_shift_enter()
                 # "不发送"：什么也不做
+                if code_mode and sends_newline:
+                    # 回到行首并选中编辑器自动缩进；下一批字符会覆盖这段选区。
+                    send_vk(VK_HOME)
+                    send_vk(VK_HOME)
+                    send_vk_combo(VK_SHIFT, VK_END)
             elif ch == "\t":
                 send_vk(VK_TAB)
             else:
@@ -508,6 +536,12 @@ class ClassicTab(ttk.Frame):
             values=("VK_RETURN", "Shift+Enter", "不发送"),
         ).grid(row=0, column=5, padx=(4, 0))
 
+        self.code_mode_var = tk.BooleanVar(value=False)
+        ttk.Checkbutton(
+            cfg, text="代码模式（适配 VS/IDE 自动缩进）",
+            variable=self.code_mode_var,
+        ).grid(row=1, column=0, columnspan=6, sticky="w", pady=(6, 0))
+
         btns = ttk.Frame(self)
         btns.pack(fill="x", **pad)
         self.start_btn = ttk.Button(btns, text="开始输出 (确认)", command=self.on_start)
@@ -531,11 +565,14 @@ class ClassicTab(ttk.Frame):
         interval = max(0, int(self.interval_var.get()))
         countdown = max(0, int(self.countdown_var.get()))
         em = self.enter_mode.get()
+        code_mode = bool(self.code_mode_var.get())
         self._stop_flag.clear()
         self.start_btn.config(state="disabled")
         self.stop_btn.config(state="normal")
         self._worker = threading.Thread(
-            target=self._run, args=(content, interval, countdown, em), daemon=True
+            target=self._run,
+            args=(content, interval, countdown, em, code_mode),
+            daemon=True,
         )
         self._worker.start()
 
@@ -543,7 +580,10 @@ class ClassicTab(ttk.Frame):
         self._stop_flag.set()
         self.app.set_status("已请求停止…")
 
-    def _run(self, content: str, interval: int, countdown: int, enter_mode: str) -> None:
+    def _run(
+        self, content: str, interval: int, countdown: int,
+        enter_mode: str, code_mode: bool,
+    ) -> None:
         for i in range(countdown, 0, -1):
             if self._stop_flag.is_set():
                 self._finish("已取消。")
@@ -555,6 +595,7 @@ class ClassicTab(ttk.Frame):
             on_progress=lambda s, t: self.app.set_status(
                 f"输出中… {s}/{t}（ESC 中止）"
             ),
+            code_mode=code_mode,
         )
         self._finish(msg)
 
@@ -624,6 +665,10 @@ class MonitorTab(ttk.Frame):
             row2, textvariable=self.enter_mode, width=12, state="readonly",
             values=("VK_RETURN", "Shift+Enter", "不发送"),
         ).pack(side="left", padx=(4, 0))
+        self.code_mode_var = tk.BooleanVar(value=False)
+        ttk.Checkbutton(
+            row2, text="代码模式", variable=self.code_mode_var,
+        ).pack(side="left", padx=(16, 0))
 
         # ---- 剪贴板预览 ----
         ttk.Label(
@@ -794,11 +839,13 @@ class MonitorTab(ttk.Frame):
 
             interval = max(0, int(self.interval_var.get()))
             em = self.enter_mode.get()
+            code_mode = bool(self.code_mode_var.get())
             sent, msg = type_text(
                 text, interval, em, self._worker_stop,
                 on_progress=lambda s, t: self.app.set_status(
                     f"监听模式输出中… {s}/{t}（ESC 中止）"
                 ),
+                code_mode=code_mode,
             )
             tail = (
                 f"  监听中：[{self._target_title}]"
@@ -971,7 +1018,8 @@ class WelcomeDialog:
     )
     TIPS = (
         "提示：远程桌面 / 向日葵等场景请把焦点放到目标输入框；\n"
-        "远程端开着中文输入法时，请切到英文模式避免 IME 拦截。"
+        "远程端开着中文输入法时，请切到英文模式避免 IME 拦截。\n"
+        "往 VS / IDE 里输代码时，勾上「代码模式」可消除自动缩进导致的格式错乱。"
     )
 
     def __init__(self, parent: tk.Tk, config: dict) -> None:
